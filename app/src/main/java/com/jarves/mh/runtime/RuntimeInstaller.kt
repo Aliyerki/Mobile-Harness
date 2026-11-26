@@ -63,6 +63,7 @@ private data class RuntimeBundle(
 class RuntimeInstaller(private val context: Context) {
     private val preferences = AppPreferences(context)
     @Volatile private var verifiedRootChrootPath: String? = null
+    @Volatile private var cachedRootAgyReady: Boolean? = null
     private val runtimeDir = File(context.filesDir, "runtime")
     private val rootfs = File(runtimeDir, "ubuntu")
     private val downloads = File(context.cacheDir, "runtime-downloads")
@@ -285,9 +286,10 @@ class RuntimeInstaller(private val context: Context) {
                 // against Android's host root and therefore reports false outside PRoot.
                 File(rootfs, "usr/local/lib/dsh/node_modules/.bin/dsh").isFile &&
                 isSupportedDshVersion(dshMarker.readTextOrNull().orEmpty())
-            com.jarves.mh.model.AgentKind.ANTIGRAVITY -> isInstalled() &&
-                File(rootfs, AGY_GUEST_PATH.removePrefix("/")).canExecute() &&
-                !agyMarker.readTextOrNull().isNullOrBlank()
+            com.jarves.mh.model.AgentKind.ANTIGRAVITY -> isInstalled() && (
+                (preferences.useRootChroot && isRootChrootBinaryExecutable(AGY_GUEST_PATH)) ||
+                    (File(rootfs, AGY_GUEST_PATH.removePrefix("/")).canExecute() && !agyMarker.readTextOrNull().isNullOrBlank())
+                )
         }
     }
 
@@ -372,10 +374,12 @@ class RuntimeInstaller(private val context: Context) {
             ?.takeIf { isAgentInstalled(com.jarves.mh.model.AgentKind.DEEPSEEK_HARNESS) }
             ?.let { put(com.jarves.mh.model.AgentKind.DEEPSEEK_HARNESS, it) }
 
-        agyMarker.readTextOrNull()
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() && File(rootfs, AGY_GUEST_PATH.removePrefix("/")).canExecute() }
-            ?.let { put(com.jarves.mh.model.AgentKind.ANTIGRAVITY, it) }
+        val agyVer = agyMarker.readTextOrNull()?.trim()
+        if (!agyVer.isNullOrEmpty() && File(rootfs, AGY_GUEST_PATH.removePrefix("/")).canExecute()) {
+            put(com.jarves.mh.model.AgentKind.ANTIGRAVITY, agyVer)
+        } else if (preferences.useRootChroot && isRootChrootBinaryExecutable(AGY_GUEST_PATH)) {
+            put(com.jarves.mh.model.AgentKind.ANTIGRAVITY, AGY_VERSION)
+        }
     }
 
     /** Checks each installed agent against its own authoritative release source. */
@@ -1692,6 +1696,23 @@ class RuntimeInstaller(private val context: Context) {
         }
         verifiedRootChrootPath = target
         return true to "Root OK · Chroot listo en $target"
+    }
+
+    private fun isRootChrootBinaryExecutable(guestPath: String): Boolean {
+        if (guestPath == AGY_GUEST_PATH) {
+            cachedRootAgyReady?.let { return it }
+        }
+        val target = preferences.rootChrootPath.trim().ifBlank { AppPreferences.DEFAULT_ROOT_CHROOT_PATH }
+        val fullPath = shellQuote("$target/${guestPath.removePrefix("/")}")
+        val ok = runCatching {
+            val process = ProcessBuilder("su", "-c", "[ -x $fullPath ] && echo OK").redirectErrorStream(true).start()
+            val out = process.inputStream.bufferedReader().readText().trim()
+            process.waitFor() == 0 && out == "OK"
+        }.getOrDefault(false)
+        if (guestPath == AGY_GUEST_PATH) {
+            cachedRootAgyReady = ok
+        }
+        return ok
     }
 
     private fun startRootChrootProcess(
