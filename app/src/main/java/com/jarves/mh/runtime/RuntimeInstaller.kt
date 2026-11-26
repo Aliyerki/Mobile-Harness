@@ -1571,13 +1571,17 @@ class RuntimeInstaller(private val context: Context) {
         ptyRows: Int = 40,
         ptyColumns: Int = 120,
     ): Process {
-        check(ensureRootfsCompatibilityLinks()) { "Core runtime has an invalid Linux filesystem layout" }
+        if (!preferences.useRootChroot) {
+            check(ensureRootfsCompatibilityLinks()) { "Core runtime has an invalid Linux filesystem layout" }
+        }
         require(
             guestWorkspacePath == "/workspace" ||
                 Regex("^/workspace/[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$").matches(guestWorkspacePath),
         ) { "Invalid project workspace path" }
         workspace.mkdirs()
-        File(rootfs, guestWorkspacePath.removePrefix("/")).mkdirs()
+        if (!preferences.useRootChroot) {
+            File(rootfs, guestWorkspacePath.removePrefix("/")).mkdirs()
+        }
         // Self-heal devices whose Android tools were installed by an older app
         // version before the global AAPT2 override was persisted.
         writeAndroidGradleConfiguration(rootfs)
