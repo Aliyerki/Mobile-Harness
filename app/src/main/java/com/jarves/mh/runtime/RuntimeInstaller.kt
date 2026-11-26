@@ -1542,6 +1542,11 @@ class RuntimeInstaller(private val context: Context) {
 
     suspend fun initializeExisting(onProgress: suspend (RuntimeInstallProgress) -> Unit): InstalledRuntime {
         val installed = installedRuntime()
+        if (preferences.useRootChroot && verifyRootChroot(preferences.rootChrootPath).first) {
+            File(context.filesDir, "runtime-bridge").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+            onProgress(RuntimeInstallProgress(str(R.string.rt_install_runtime_ready), 1f))
+            return installed
+        }
         onProgress(RuntimeInstallProgress(str(R.string.rt_install_checking_files), 0.15f))
         writeResolver()
         ensureSettingsAndHooks()
