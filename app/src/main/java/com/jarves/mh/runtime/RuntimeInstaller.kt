@@ -1764,6 +1764,7 @@ class RuntimeInstaller(private val context: Context) {
         val rootScript = """
             set -e
             CHROOT=$chrootQuoted
+            WS_GUEST=$wsGuestQuoted
             ensure_mount() {
                 SRC="${d}1"
                 DST="${d}2"
@@ -1786,7 +1787,7 @@ class RuntimeInstaller(private val context: Context) {
                     ensure_mount "${d}d" "${d}CHROOT${d}d" bind || true
                 fi
             done
-            ensure_mount $wsHostQuoted "${d}CHROOT$wsGuestQuoted" bind
+            ensure_mount $wsHostQuoted "${d}CHROOT${d}WS_GUEST" bind
             ensure_mount $bridgeHostQuoted "${d}CHROOT/pocket-bridge" bind
             ensure_mount $geminiHostQuoted "${d}CHROOT/root/.gemini" bind
             $agyCopySnippet
@@ -1802,9 +1803,9 @@ class RuntimeInstaller(private val context: Context) {
                 exit 127
             fi
             if [ "${d}(basename "${d}CHROOT_BIN")" = "busybox" ]; then
-                exec "${d}CHROOT_BIN" chroot "${d}CHROOT" /usr/bin/env -i $envAssignments /bin/sh -c 'cd "${d}1" && shift && exec "${d}@"' _ $wsGuestQuoted $guestCmdQuoted
+                exec "${d}CHROOT_BIN" chroot "${d}CHROOT" /usr/bin/env -i $envAssignments /bin/sh -c 'cd "${d}1" && shift && exec "${d}@"' _ "${d}WS_GUEST" $guestCmdQuoted
             else
-                exec "${d}CHROOT_BIN" "${d}CHROOT" /usr/bin/env -i $envAssignments /bin/sh -c 'cd "${d}1" && shift && exec "${d}@"' _ $wsGuestQuoted $guestCmdQuoted
+                exec "${d}CHROOT_BIN" "${d}CHROOT" /usr/bin/env -i $envAssignments /bin/sh -c 'cd "${d}1" && shift && exec "${d}@"' _ "${d}WS_GUEST" $guestCmdQuoted
             fi
         """.trimIndent()
         return NativeSpawnProcess.start(
