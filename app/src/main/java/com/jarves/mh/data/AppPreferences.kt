@@ -118,6 +118,16 @@ class AppPreferences(private val context: Context) {
         get() = preferences.getString("language_code", "system") ?: "system"
         set(value) { preferences.edit().putString("language_code", value).apply() }
 
+    /** When enabled, Linux commands execute via su + chroot into a real rootfs (e.g. Kali NetHunter). */
+    var useRootChroot: Boolean
+        get() = preferences.getBoolean("use_root_chroot", false)
+        set(value) { preferences.edit().putBoolean("use_root_chroot", value).apply() }
+
+    /** Host directory of the real chroot rootfs when [useRootChroot] is enabled. */
+    var rootChrootPath: String
+        get() = preferences.getString("root_chroot_path", DEFAULT_ROOT_CHROOT_PATH) ?: DEFAULT_ROOT_CHROOT_PATH
+        set(value) { preferences.edit().putString("root_chroot_path", value).apply() }
+
     var legacySeededCredentialRemoved: Boolean
         get() = preferences.getBoolean("legacy_seeded_credential_removed", false)
         set(value) { preferences.edit().putBoolean("legacy_seeded_credential_removed", value).apply() }
@@ -539,6 +549,8 @@ class AppPreferences(private val context: Context) {
     }
 
     companion object {
+        const val DEFAULT_ROOT_CHROOT_PATH = "/data/local/nhsystem/kali-arm64"
+
         /** Install and update state that describes this phone, not the user's work. */
         val DEVICE_ONLY_KEYS = setOf(
             "runtime_setup_complete",
@@ -549,6 +561,8 @@ class AppPreferences(private val context: Context) {
             "dsh_version",
             "whats_new_seen_code",
             "backup_feature_seen",
+            "use_root_chroot",
+            "root_chroot_path",
         )
     }
 }

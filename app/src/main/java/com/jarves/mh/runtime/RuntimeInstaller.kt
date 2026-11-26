@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.system.Os
 import com.jarves.mh.BuildConfig
 import com.jarves.mh.R
+import com.jarves.mh.data.AppPreferences
 import com.jarves.mh.ui.AppStrings
 import com.jarves.mh.ui.localizedLabel
 import com.jarves.mh.ui.localizedTitle
@@ -60,6 +61,7 @@ private data class RuntimeBundle(
 )
 
 class RuntimeInstaller(private val context: Context) {
+    private val preferences = AppPreferences(context)
     private val runtimeDir = File(context.filesDir, "runtime")
     private val rootfs = File(runtimeDir, "ubuntu")
     private val downloads = File(context.cacheDir, "runtime-downloads")
@@ -83,6 +85,9 @@ class RuntimeInstaller(private val context: Context) {
         AppStrings.get(context, id, *args)
 
     fun isInstalled(): Boolean {
+        if (preferences.useRootChroot && verifyRootChroot(preferences.rootChrootPath).first) {
+            return true
+        }
         val proot = File(context.applicationInfo.nativeLibraryDir, "libproot.so")
         val rootfsLayoutReady = ensureRootfsCompatibilityLinks()
         // Devices set up before staged toolchains keep working through the legacy marker;
@@ -1560,6 +1565,50 @@ class RuntimeInstaller(private val context: Context) {
         writeAndroidGradleConfiguration(rootfs)
         ensureWorkspaceTrust(guestWorkspacePath)
         val bridge = File(context.filesDir, "runtime-bridge").apply { mkdirs() }
+        val resolvedEnvironment = buildMap {
+            put("HOME", "/root")
+            val androidReady = File(rootfs, "root/.pocket-android-tools-version").readTextOrNull() == ANDROID_TOOLS_VERSION
+            val basePath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            if (androidReady) {
+                put("ANDROID_HOME", "/root/android-sdk")
+                put("ANDROID_SDK_ROOT", "/root/android-sdk")
+                put("GRADLE_HOME", "/opt/gradle/gradle-8.14.3")
+                put("GRADLE_USER_HOME", "/root/.gradle")
+                put("ORG_GRADLE_PROJECT_android.aapt2FromMavenOverride", "/root/android-sdk/build-tools/35.0.0/aapt2")
+                put("PATH", "/opt/gradle/gradle-8.14.3/bin:/root/android-sdk/build-tools/35.0.0:/root/android-sdk/cmdline-tools/latest/bin:$basePath")
+            } else {
+                put("PATH", basePath)
+            }
+            put("LANG", "C.UTF-8")
+            put("TERM", "xterm-256color")
+            put("GLIBC_TUNABLES", "glibc.pthread.rseq=0")
+            if (hasNativeAddonToolchain(rootfs)) {
+                // node-gyp compiles native npm packages with $CC/$CXX and
+                // Node 24 headers need C++20, which Ubuntu's default GCC 9 lacks.
+                // It finds python3 on PATH; npm 11 rejects npm_config_python.
+                put("CC", "/usr/bin/gcc-10")
+                put("CXX", "/usr/bin/g++-10")
+            }
+            // agy otherwise replaces its own binary in the background on any
+            // run, moving users to an untested release behind the installed
+            // version marker. Only "true" is honoured; "1" is ignored.
+            put("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
+            putAll(environment)
+        }
+        if (preferences.useRootChroot) {
+            return startRootChrootProcess(
+                chrootPath = preferences.rootChrootPath,
+                workspace = workspace,
+                bridge = bridge,
+                guestWorkspacePath = guestWorkspacePath,
+                environment = resolvedEnvironment,
+                guestCommand = guestCommand,
+                outputFile = outputFile,
+                pseudoTerminal = pseudoTerminal,
+                ptyRows = ptyRows,
+                ptyColumns = ptyColumns,
+            )
+        }
         val args = buildList {
             add(proot.absolutePath)
             if (emulateHardLinks) add("--link2symlink")
@@ -1593,39 +1642,11 @@ class RuntimeInstaller(private val context: Context) {
         return NativeSpawnProcess.start(
             argv = args,
             environment = buildMap {
-                put("HOME", "/root")
-                val androidReady = File(rootfs, "root/.pocket-android-tools-version").readTextOrNull() == ANDROID_TOOLS_VERSION
-                val basePath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-                if (androidReady) {
-                    put("ANDROID_HOME", "/root/android-sdk")
-                    put("ANDROID_SDK_ROOT", "/root/android-sdk")
-                    put("GRADLE_HOME", "/opt/gradle/gradle-8.14.3")
-                    put("GRADLE_USER_HOME", "/root/.gradle")
-                    put("ORG_GRADLE_PROJECT_android.aapt2FromMavenOverride", "/root/android-sdk/build-tools/35.0.0/aapt2")
-                    put("PATH", "/opt/gradle/gradle-8.14.3/bin:/root/android-sdk/build-tools/35.0.0:/root/android-sdk/cmdline-tools/latest/bin:$basePath")
-                } else {
-                    put("PATH", basePath)
-                }
-                put("LANG", "C.UTF-8")
-                put("TERM", "xterm-256color")
+                putAll(resolvedEnvironment)
                 put("LD_LIBRARY_PATH", context.applicationInfo.nativeLibraryDir)
                 put("PROOT_NO_SECCOMP", "1")
                 put("PROOT_TMP_DIR", prootTemp.absolutePath)
                 put("PROOT_LOADER", File(context.applicationInfo.nativeLibraryDir, "libprootloader.so").absolutePath)
-                // Also protects any glibc helper Claude starts later.
-                put("GLIBC_TUNABLES", "glibc.pthread.rseq=0")
-                if (hasNativeAddonToolchain(rootfs)) {
-                    // node-gyp compiles native npm packages with $CC/$CXX and
-                    // Node 24 headers need C++20, which Ubuntu's default GCC 9 lacks.
-                    // It finds python3 on PATH; npm 11 rejects npm_config_python.
-                    put("CC", "/usr/bin/gcc-10")
-                    put("CXX", "/usr/bin/g++-10")
-                }
-                // agy otherwise replaces its own binary in the background on any
-                // run, moving users to an untested release behind the installed
-                // version marker. Only "true" is honoured; "1" is ignored.
-                put("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
-                putAll(environment)
             },
             cwd = context.filesDir.absolutePath,
             outputFile = outputFile,
@@ -1634,6 +1655,130 @@ class RuntimeInstaller(private val context: Context) {
             ptyColumns = ptyColumns,
         )
     }
+
+    /** Verifies root access and that [chrootPath] contains a runnable Linux rootfs. */
+    fun verifyRootChroot(chrootPath: String): Pair<Boolean, String> {
+        val target = chrootPath.trim().ifBlank { AppPreferences.DEFAULT_ROOT_CHROOT_PATH }
+        val escapedTarget = shellQuote(target)
+        val probe = runCatching {
+            val process = ProcessBuilder(
+                "su",
+                "-c",
+                "id -u; [ -d $escapedTarget ] && [ -x $escapedTarget/bin/bash -o -x $escapedTarget/bin/sh ] && echo CHROOT_OK || echo CHROOT_MISSING",
+            ).redirectErrorStream(true).start()
+            val out = process.inputStream.bufferedReader().readText().trim()
+            val code = process.waitFor()
+            code to out
+        }.getOrElse { error ->
+            return false to "Error su: ${error.message ?: "sin acceso root"}"
+        }
+        val (exitCode, output) = probe
+        val lines = output.lines().map(String::trim).filter(String::isNotEmpty)
+        if (exitCode != 0 || lines.firstOrNull() != "0") {
+            return false to "Sin acceso root (su falló: $output)"
+        }
+        if (lines.lastOrNull() != "CHROOT_OK") {
+            return false to "Root OK, pero no se encontró un chroot válido en $target"
+        }
+        return true to "Root OK · Chroot listo en $target"
+    }
+
+    private fun startRootChrootProcess(
+        chrootPath: String,
+        workspace: File,
+        bridge: File,
+        guestWorkspacePath: String,
+        environment: Map<String, String>,
+        guestCommand: List<String>,
+        outputFile: File,
+        pseudoTerminal: Boolean,
+        ptyRows: Int,
+        ptyColumns: Int,
+    ): Process {
+        val target = chrootPath.trim().ifBlank { AppPreferences.DEFAULT_ROOT_CHROOT_PATH }
+        val appGeminiDir = File(rootfs, "root/.gemini").apply { mkdirs() }
+        val appAgyBinary = File(rootfs, "root/.local/bin/agy")
+        val chrootQuoted = shellQuote(target)
+        val wsHostQuoted = shellQuote(workspace.absolutePath)
+        val wsGuestQuoted = shellQuote(guestWorkspacePath)
+        val bridgeHostQuoted = shellQuote(bridge.absolutePath)
+        val geminiHostQuoted = shellQuote(appGeminiDir.absolutePath)
+        val agyCopySnippet = if (appAgyBinary.isFile) {
+            val agyHostQuoted = shellQuote(appAgyBinary.absolutePath)
+            """
+            if [ ! -x "${'$'}CHROOT/root/.local/bin/agy" ] && [ -f $agyHostQuoted ]; then
+                mkdir -p "${'$'}CHROOT/root/.local/bin"
+                cp $agyHostQuoted "${'$'}CHROOT/root/.local/bin/agy"
+                chmod 755 "${'$'}CHROOT/root/.local/bin/agy"
+            fi
+            """.trimIndent()
+        } else {
+            ""
+        }
+        val envAssignments = environment.entries.joinToString(" ") { (k, v) ->
+            "$k=${shellQuote(v)}"
+        }
+        val guestCmdQuoted = guestCommand.joinToString(" ") { shellQuote(it) }
+        val d = '$'
+        val rootScript = """
+            set -e
+            CHROOT=$chrootQuoted
+            ensure_mount() {
+                SRC="${d}1"
+                DST="${d}2"
+                TYPE="${d}3"
+                mkdir -p "${d}DST"
+                if ! grep -q " ${d}DST " /proc/mounts 2>/dev/null; then
+                    if [ "${d}TYPE" = "bind" ]; then
+                        mount -o bind "${d}SRC" "${d}DST"
+                    else
+                        mount -t "${d}TYPE" "${d}SRC" "${d}DST"
+                    fi
+                fi
+            }
+            ensure_mount proc "${d}CHROOT/proc" proc
+            ensure_mount sysfs "${d}CHROOT/sys" sysfs
+            ensure_mount /dev "${d}CHROOT/dev" bind
+            ensure_mount devpts "${d}CHROOT/dev/pts" devpts
+            for d in /system /apex /vendor /product; do
+                if [ -d "${d}d" ]; then
+                    ensure_mount "${d}d" "${d}CHROOT${d}d" bind
+                fi
+            done
+            ensure_mount $wsHostQuoted "${d}CHROOT$wsGuestQuoted" bind
+            ensure_mount $bridgeHostQuoted "${d}CHROOT/pocket-bridge" bind
+            ensure_mount $geminiHostQuoted "${d}CHROOT/root/.gemini" bind
+            $agyCopySnippet
+            CHROOT_BIN=""
+            for b in /system/bin/chroot /data/adb/ksu/bin/busybox /sbin/chroot /system/xbin/chroot; do
+                if [ -x "${d}b" ]; then
+                    CHROOT_BIN="${d}b"
+                    break
+                fi
+            done
+            if [ -z "${d}CHROOT_BIN" ]; then
+                echo "chroot binary not found" >&2
+                exit 127
+            fi
+            if [ "${d}(basename "${d}CHROOT_BIN")" = "busybox" ]; then
+                exec "${d}CHROOT_BIN" chroot "${d}CHROOT" /usr/bin/env -i $envAssignments /bin/sh -c 'cd "${d}1" && shift && exec "${d}@"' _ $wsGuestQuoted $guestCmdQuoted
+            else
+                exec "${d}CHROOT_BIN" "${d}CHROOT" /usr/bin/env -i $envAssignments /bin/sh -c 'cd "${d}1" && shift && exec "${d}@"' _ $wsGuestQuoted $guestCmdQuoted
+            fi
+        """.trimIndent()
+        return NativeSpawnProcess.start(
+            argv = listOf("/system/bin/sh", "-c", "exec su -c \"\$1\"", "_", rootScript),
+            environment = mapOf("PATH" to "/sbin:/system/bin:/system/xbin:/data/adb/ksu/bin:/vendor/bin"),
+            cwd = context.filesDir.absolutePath,
+            outputFile = outputFile,
+            pseudoTerminal = pseudoTerminal,
+            ptyRows = ptyRows,
+            ptyColumns = ptyColumns,
+        )
+    }
+
+    private fun shellQuote(value: String): String =
+        "'" + value.replace("'", "'\"'\"'") + "'"
 
     fun ensureSettingsAndHooks() {
         val hook = File(rootfs, "opt/pocket/permission-hook.sh")

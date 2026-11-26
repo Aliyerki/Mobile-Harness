@@ -62,6 +62,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -146,6 +147,9 @@ fun SettingsScreen(
     onRefreshDiagnostics: () -> Unit = {},
     onStopInactiveProcesses: () -> Unit = {},
     onClearRuntimeCache: () -> Unit = {},
+    onSetUseRootChroot: (Boolean) -> Unit = {},
+    onSetRootChrootPath: (String) -> Unit = {},
+    onTestRootChroot: () -> Unit = {},
     showBackupDot: Boolean = false,
     onBackupOpened: () -> Unit = {},
     openBackup: Boolean = false,
@@ -430,13 +434,73 @@ fun SettingsScreen(
             item {
                 SettingsAccordion(
                     title = stringResource(R.string.settings_runtime),
-                    subtitle = "Ubuntu 20.04 PRoot · ARM64",
+                    subtitle = if (state.useRootChroot) "Kali NetHunter Chroot (Root) · ARM64" else "Ubuntu 20.04 PRoot · ARM64",
                     icon = Icons.Default.Terminal,
                     expanded = expanded == SettingsSection.RUNTIME,
                     onClick = { toggle(SettingsSection.RUNTIME) },
                 ) {
                     RuntimeInfoRow(stringResource(R.string.runtime_architecture), "ARM64 (aarch64)")
-                    RuntimeInfoRow(stringResource(R.string.runtime_environment), "Ubuntu 20.04 PRoot")
+                    RuntimeInfoRow(
+                        stringResource(R.string.runtime_environment),
+                        if (state.useRootChroot) "Kali NetHunter Chroot (Root)" else "Ubuntu 20.04 PRoot",
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    var chrootPathDraft by remember(state.rootChrootPath) { mutableStateOf(state.rootChrootPath) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                "Modo Root Chroot (Kali NetHunter)",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                "Ejecuta comandos y agentes con root real en chroot sin PRoot.",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = state.useRootChroot,
+                            onCheckedChange = { enabled ->
+                                if (chrootPathDraft != state.rootChrootPath) {
+                                    onSetRootChrootPath(chrootPathDraft)
+                                }
+                                onSetUseRootChroot(enabled)
+                            },
+                        )
+                    }
+                    OutlinedTextField(
+                        value = chrootPathDraft,
+                        onValueChange = { chrootPathDraft = it },
+                        label = { Text("Ruta del chroot") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                onSetRootChrootPath(chrootPathDraft)
+                                onTestRootChroot()
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("Verificar Root y Chroot")
+                        }
+                    }
+                    state.rootChrootStatus?.let { status ->
+                        Text(
+                            status,
+                            fontSize = 12.sp,
+                            color = if (status.startsWith("Root OK ·")) PocketOrange else MaterialTheme.colorScheme.error,
+                        )
+                    }
                     RuntimeInfoRow(
                         stringResource(R.string.runtime_active_agent),
                         state.agentKind.localizedTitle() + if (state.installedAgentVersions.containsKey(state.agentKind)) "" else " · " + stringResource(R.string.st_not_installed),

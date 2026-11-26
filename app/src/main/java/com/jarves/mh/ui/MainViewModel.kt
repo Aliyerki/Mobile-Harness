@@ -403,6 +403,9 @@ data class AppUiState(
     val appUpdateError: String? = null,
     val showWhatsNew: Boolean = false,
     val backupFeatureSeen: Boolean = true,
+    val useRootChroot: Boolean = false,
+    val rootChrootPath: String = com.jarves.mh.data.AppPreferences.DEFAULT_ROOT_CHROOT_PATH,
+    val rootChrootStatus: String? = null,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -484,6 +487,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             onboardingComplete = preferences.onboardingComplete,
             backgroundSetupComplete = preferences.backgroundSetupComplete,
             initialLanguageSelected = preferences.initialLanguageSelected,
+            useRootChroot = preferences.useRootChroot,
+            rootChrootPath = preferences.rootChrootPath,
             agentKind = initialAgentKind,
             primaryAgentKind = initialPrimaryAgentKind,
             provider = preferences.loadProvider(vault, initialAgentKind),
@@ -2012,6 +2017,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setLanguage(code: String) {
         preferences.languageCode = code
         _state.update { it.copy(languageCode = code) }
+    }
+
+    fun setUseRootChroot(enabled: Boolean) {
+        if (!enabled) {
+            preferences.useRootChroot = false
+            _state.update { it.copy(useRootChroot = false, rootChrootStatus = null) }
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val path = _state.value.rootChrootPath
+            val (ok, message) = installer.verifyRootChroot(path)
+            if (ok) {
+                preferences.useRootChroot = true
+                _state.update { it.copy(useRootChroot = true, rootChrootStatus = message) }
+            } else {
+                preferences.useRootChroot = false
+                _state.update { it.copy(useRootChroot = false, rootChrootStatus = message) }
+            }
+        }
+    }
+
+    fun setRootChrootPath(path: String) {
+        val clean = path.trim().ifBlank { com.jarves.mh.data.AppPreferences.DEFAULT_ROOT_CHROOT_PATH }
+        preferences.rootChrootPath = clean
+        _state.update { it.copy(rootChrootPath = clean, rootChrootStatus = null) }
+    }
+
+    fun testRootChroot() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val (_, message) = installer.verifyRootChroot(_state.value.rootChrootPath)
+            _state.update { it.copy(rootChrootStatus = message) }
+        }
     }
 
     fun finishInitialLanguageSetup() {

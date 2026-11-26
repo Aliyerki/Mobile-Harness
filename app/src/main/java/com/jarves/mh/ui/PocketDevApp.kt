@@ -2613,6 +2613,9 @@ private fun RootScreenHost(
                     onRefreshDiagnostics = viewModel::refreshDeveloperDiagnostics,
                     onStopInactiveProcesses = viewModel::stopInactiveDeveloperProcesses,
                     onClearRuntimeCache = viewModel::clearDeveloperRuntimeCache,
+                    onSetUseRootChroot = viewModel::setUseRootChroot,
+                    onSetRootChrootPath = viewModel::setRootChrootPath,
+                    onTestRootChroot = viewModel::testRootChroot,
                 )
             }
         }
