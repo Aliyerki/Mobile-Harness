@@ -1783,7 +1783,7 @@ class RuntimeInstaller(private val context: Context) {
             ensure_mount devpts "${d}CHROOT/dev/pts" devpts
             for d in /system /apex /vendor /product; do
                 if [ -d "${d}d" ]; then
-                    ensure_mount "${d}d" "${d}CHROOT${d}d" bind
+                    ensure_mount "${d}d" "${d}CHROOT${d}d" bind || true
                 fi
             done
             ensure_mount $wsHostQuoted "${d}CHROOT$wsGuestQuoted" bind
@@ -1808,7 +1808,7 @@ class RuntimeInstaller(private val context: Context) {
             fi
         """.trimIndent()
         return NativeSpawnProcess.start(
-            argv = listOf("/system/bin/sh", "-c", "exec su -c \"\$1\"", "_", rootScript),
+            argv = listOf("/system/bin/sh", "-c", "exec su -mm -c \"\$1\"", "_", rootScript),
             environment = mapOf("PATH" to "/sbin:/system/bin:/system/xbin:/data/adb/ksu/bin:/vendor/bin"),
             cwd = context.filesDir.absolutePath,
             outputFile = outputFile,
