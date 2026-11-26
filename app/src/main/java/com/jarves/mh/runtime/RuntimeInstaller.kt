@@ -62,6 +62,7 @@ private data class RuntimeBundle(
 
 class RuntimeInstaller(private val context: Context) {
     private val preferences = AppPreferences(context)
+    @Volatile private var verifiedRootChrootPath: String? = null
     private val runtimeDir = File(context.filesDir, "runtime")
     private val rootfs = File(runtimeDir, "ubuntu")
     private val downloads = File(context.cacheDir, "runtime-downloads")
@@ -85,8 +86,11 @@ class RuntimeInstaller(private val context: Context) {
         AppStrings.get(context, id, *args)
 
     fun isInstalled(): Boolean {
-        if (preferences.useRootChroot && verifyRootChroot(preferences.rootChrootPath).first) {
-            return true
+        if (preferences.useRootChroot) {
+            val target = preferences.rootChrootPath.trim().ifBlank { AppPreferences.DEFAULT_ROOT_CHROOT_PATH }
+            if (verifiedRootChrootPath == target || verifyRootChroot(target).first) {
+                return true
+            }
         }
         val proot = File(context.applicationInfo.nativeLibraryDir, "libproot.so")
         val rootfsLayoutReady = ensureRootfsCompatibilityLinks()
@@ -157,6 +161,11 @@ class RuntimeInstaller(private val context: Context) {
         agent: com.jarves.mh.model.AgentKind = com.jarves.mh.model.AgentKind.CLAUDE_CODE,
         onProgress: suspend (RuntimeInstallProgress) -> Unit,
     ): InstalledRuntime {
+        if (preferences.useRootChroot && verifyRootChroot(preferences.rootChrootPath).first) {
+            File(context.filesDir, "runtime-bridge").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+            onProgress(RuntimeInstallProgress(str(R.string.rt_install_runtime_ready), 1f))
+            return installedRuntime()
+        }
         require(
             supportsArm64Runtime(
                 android.os.Build.SUPPORTED_ABIS,
@@ -1678,8 +1687,10 @@ class RuntimeInstaller(private val context: Context) {
             return false to "Sin acceso root (su falló: $output)"
         }
         if (lines.lastOrNull() != "CHROOT_OK") {
+            verifiedRootChrootPath = null
             return false to "Root OK, pero no se encontró un chroot válido en $target"
         }
+        verifiedRootChrootPath = target
         return true to "Root OK · Chroot listo en $target"
     }
 
@@ -1858,7 +1869,9 @@ printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decis
         val manager = context.getSystemService(ConnectivityManager::class.java)
         val dns = manager.getLinkProperties(manager.activeNetwork)?.dnsServers.orEmpty()
         val servers = dns.mapNotNull { it.hostAddress }.ifEmpty { listOf("8.8.8.8", "1.1.1.1") }
-        File(rootfs, "etc/resolv.conf").writeText(servers.joinToString("\n") { "nameserver $it" } + "\n")
+        val resolvFile = File(rootfs, "etc/resolv.conf")
+        resolvFile.parentFile?.mkdirs()
+        resolvFile.writeText(servers.joinToString("\n") { "nameserver $it" } + "\n")
     }
 
     private fun extractRootfs(archive: File, destination: File) {
